@@ -20,9 +20,12 @@ import type {
 } from "../../core/storage/types.js";
 
 export interface SharedCosClientOptions {
+  timeout?: number;
   credentialProvider: ICredentialProvider;
   logger?: StorageLogger;
   cosEndpointDomain?: string;
+  fileParallelLimit?: number;
+  uploadQueueSize?: number;
 }
 
 export class SharedCosClient {

@@ -23,7 +23,7 @@
 export interface Logger {
   debug?: (message: string) => void;
   info: (message: string) => void;
-  warn: (message: string) => void;
+  warn: (message: string, ...args: unknown[]) => void;
   error: (message: string) => void;
 }
 
