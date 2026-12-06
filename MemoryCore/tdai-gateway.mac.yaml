@@ -41,7 +41,12 @@ llm:
   # aliases, else it falls to the default (Ubuntu) provider.
   baseUrl: "http://127.0.0.1:8317/v1"
   apiKey: "local"
-  model: "qwen34b"
+  # 2026-12-06: back to a Mac-local small model. qwen34b (gpu-1050 llama.cpp)
+  # keeps killing that box under extraction load (sustained CPU burn → hard
+  # freeze, power-cycle required); qwen3.8-4b-distill-nothink is ~3 GB on the
+  # Mac with no thinking-token overhead, and the 35b starvation that motivated
+  # this move to gpu-1050 was about qwen36-35b (22 GB), not a 4B.
+  model: "qwen38-4b-nothink"
   ollamaThink: false
   maxTokens: 8192
   # The proxy serializes qwen3-4b (limit=1) and WAITS for the slot rather than
@@ -64,7 +69,9 @@ memory:
     # Mac subagent model, which is the point: memory extraction was keeping
     # qwen3.6:35b resident permanently and starving the Mac of RAM.
     # Inherits llm.ollamaThink: false. Alias (not backend name).
-    model: "qwen34b"
+    # 2026-12-06: same move as llm above — gpu-1050 dies under extraction
+    # load; Mac-local nothink 4B instead.
+    model: "qwen38-4b-nothink"
 
   persona:
     triggerEveryN: 50
