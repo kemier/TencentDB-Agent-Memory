@@ -76,6 +76,12 @@ memory:
   persona:
     triggerEveryN: 50
     maxScenes: 15
+    # 2026-12-06: persona generation on the Mac 4B nothink hit the 180s
+    # iteration/timeout cap every retry (P1 loop every ~3 min, starving the
+    # single Mac inference slot). Route persona to strata; extraction stays on
+    # the Mac 4B. Proxy concurrency for the strata backend raised to 2 so
+    # persona does not serialize behind interactive sessions.
+    model: "strata-ubuntu"
 
   pipeline:
     everyNConversations: 5
@@ -111,6 +117,11 @@ skill:
   enabled: true
   extraction:
     enabled: true
+    # 2026-12-06: route skill extraction to strata. On Mac 4B nothink the
+    # runner completed with 24 chars of plain text instead of calling
+    # skill_create (finishReason=stop) — zero skill writes all day. Strata
+    # verified tool-call-stable (required + large prompt -> tool_calls).
+    model: "strata-ubuntu"
     # Skill review 输出 = tool-call args里 SKILL.md 全文，远超其它 stage。
     # 继承 llm.maxTokens=8192 时 SKILL.md 里 skill_create(content=…) 被截
     # 中字符串 → Ollama-native tool-call JSON parser 报 "can't find closing

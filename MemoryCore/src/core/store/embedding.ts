@@ -14,6 +14,7 @@
  */
 
 import type { Logger } from "../types.js";
+import { withClientAttribution } from "../../adapters/standalone/ollama-openai-fetch.js";
 
 // ============================
 // Types
@@ -548,12 +549,17 @@ export class OpenAIEmbeddingService implements EmbeddingService {
         const timeoutId = setTimeout(() => controller.abort(), timeoutOverride ?? this.timeoutMs);
 
         try {
-          const resp = await fetch(fetchUrl, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
+          // X-Client-* 归因头：proxy（:8317）日志/OTel span 据此区分
+          // tdai-gateway embedding 流量与交互式客户端（否则显示 [unknown]）。
+          const resp = await fetch(
+            fetchUrl,
+            withClientAttribution({
+              method: "POST",
+              headers,
+              body: JSON.stringify(body),
+              signal: controller.signal,
+            }),
+          );
 
           if (!resp.ok) {
             const errBody = await resp.text().catch(() => "(unable to read body)");

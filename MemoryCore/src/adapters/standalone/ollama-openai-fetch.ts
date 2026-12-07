@@ -1,7 +1,24 @@
+import { randomUUID } from 'node:crypto';
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 
 /** Ollama thinking mode for native /api/chat (ignored by plain OpenAI backends). */
 export type OllamaThinkMode = boolean | 'low' | 'medium' | 'high';
+
+/**
+ * 客户端归因（与 responses-vllm-proxy 的 X-Client-Name / X-Client-Id 约定一致）。
+ * 提取/总结/embedding 流量走 proxy（:8317）时，proxy 日志行与 OTel span 据此把
+ * tdai-gateway 与交互式客户端（claude-cli / ACP / happier）区分开。
+ * 实例 id 每进程一个（8 hex）。chat 侧经 createOllamaThinkFetch 使用，
+ * embeddings 侧（core/store/embedding.ts）直接调用本函数。
+ */
+const CLIENT_INSTANCE_ID = randomUUID().slice(0, 8);
+
+export function withClientAttribution(init: RequestInit | undefined): RequestInit {
+  const headers = new Headers(init?.headers);
+  headers.set('X-Client-Name', 'tdai-gateway');
+  headers.set('X-Client-Id', CLIENT_INSTANCE_ID);
+  return { ...init, headers };
+}
 
 function isOllamaBaseUrl(baseUrl: string): boolean {
   try {
@@ -192,12 +209,16 @@ function responseWithJson(body: unknown, status = 200): Response {
  */
 export function createOllamaThinkFetch(
   baseUrl: string,
-  think: OllamaThinkMode,
+  think: OllamaThinkMode | undefined,
   innerFetch: FetchFunction = fetch,
 ): FetchFunction {
-  const native = isOllamaBaseUrl(baseUrl);
+  // think=undefined（调用方未配置 think 抑制）：wrapper 仍然生效——附加
+  // X-Client-* 归因头——但不做 native /api/chat 重写，保持原始 /v1 形状。
+  const native = think !== undefined && isOllamaBaseUrl(baseUrl);
 
   return async (input, init) => {
+    // 所有 innerFetch 路径（含下方的早退分支）都带上归因头。
+    init = withClientAttribution(init);
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method ?? 'GET').toUpperCase();
     if (!url.includes('/chat/completions') || method !== 'POST') {

@@ -94,6 +94,14 @@ export interface LLMRunParams {
    */
   toolChoice?: "auto" | "required" | "none";
   /**
+   * Caller accepts a text-only response as a valid outcome (e.g. persona
+   * generation parses the persona document out of the text when the model
+   * skips tools). When true, a text-only run logs at info instead of warn —
+   * the runner's "L2/L3 file writes will be empty" warning is only meaningful
+   * for callers that have no text fallback.
+   */
+  textAcceptable?: boolean;
+  /**
    * Working directory for tool-enabled runs.
    * When `enableTools` is true, the LLM's file tools resolve paths relative to this dir.
    * When omitted, a clean empty workspace is used.

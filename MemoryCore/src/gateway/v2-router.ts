@@ -16,6 +16,12 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type http from "node:http";
+import {
+  extractClientIdentity,
+  getApiTraceConfig,
+  logApiTrace,
+  runWithApiRequestContext,
+} from "../api-trace/index.js";
 import { classifyError } from "./error-handler.js";
 import type { IMemoryStore, L0Record, ProfileSyncRecord } from "../core/store/types.js";
 import type { EmbeddingService } from "../core/store/embedding.js";
@@ -632,11 +638,45 @@ export async function handleV2Route(
     };
 
     const handlerStart = Date.now();
-    const envelope = handler
-      ? await handler(body, auth, requestId, depsWithIsolation)
-      : await extra!(body, auth, requestId, depsWithIsolation as unknown);
+    // 客户端归因（X-Client-Name / X-Client-Id，见 api-trace/client-identity.ts）：
+    // 数据面（atomic/search 等）不经过 v3 meta router 的 entry/response 日志，
+    // 这里直接打两条结构化 trace 行，网关日志即可回答"这条请求是哪个客户端发的"。
+    // runWithApiRequestContext 则让 handler 内部 traced store/service proxy
+    // 发出的任何 logApiTrace 自动携带归因。
+    const clientIdentity = extractClientIdentity(req.headers);
+    // trace 行字段统一 snake_case（与 request_id/user_id 等现有字段一致）
+    const clientAttrs: Record<string, string> = {};
+    if (clientIdentity.clientName) clientAttrs.client_name = clientIdentity.clientName;
+    if (clientIdentity.clientId) clientAttrs.client_id = clientIdentity.clientId;
+    logApiTrace("info", "api.http.request", { route: pathname, method, ...clientAttrs }, { requestId });
+    const envelope = await runWithApiRequestContext(
+      {
+        requestId,
+        route: pathname,
+        module: getApiTraceConfig().policy.module,
+        ...clientIdentity,
+      },
+      async () =>
+        handler
+          ? await handler(body, auth, requestId, depsWithIsolation)
+          : await extra!(body, auth, requestId, depsWithIsolation as unknown),
+    );
     perfMark("handler", `dur=${Date.now() - handlerStart}ms envelope_code=${envelope.code}`);
     const httpStatus = envelope.code === 0 ? 200 : envelope.code >= 400 && envelope.code < 600 ? envelope.code : 200;
+    logApiTrace(
+      envelope.code === 0 ? "info" : "warn",
+      "api.http.response",
+      {
+        route: pathname,
+        http_status: httpStatus,
+        envelope_code: envelope.code,
+        envelope_message: envelope.message,
+        success: envelope.code === 0,
+        duration_ms: Date.now() - handlerStart,
+        ...clientAttrs,
+      },
+      { requestId },
+    );
     const sendStart = Date.now();
     sendJson(res, httpStatus, envelope);
     perfMark("sendJson", `dur=${Date.now() - sendStart}ms status=${httpStatus}`);

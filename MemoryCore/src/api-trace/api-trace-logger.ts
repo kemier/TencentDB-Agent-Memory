@@ -40,6 +40,10 @@ export function logApiTrace(
     };
     if (ctx?.route) merged.route = ctx.route;
     if (ctx?.internal) merged.internal = true;
+    // 客户端归因（X-Client-* 头，见 client-identity.ts）：每条 trace 行都带上，
+    // 网关日志即可回答"这条请求是哪个客户端发的"。
+    if (ctx?.clientName) merged.client_name = ctx.clientName;
+    if (ctx?.clientId) merged.client_id = ctx.clientId;
 
     const levelUpper = level.toUpperCase();
     const payload = buildStdoutPayload(levelUpper, event, cfg.policy.profile, merged);

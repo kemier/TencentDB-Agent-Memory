@@ -355,14 +355,17 @@ export class StandaloneLLMRunner implements LLMRunner {
     // Create OpenAI-compatible provider via AI SDK
     // Use "compatible" mode to call /chat/completions (not Responses API),
     // which works with all OpenAI-compatible backends (DeepSeek, Qwen, etc.)
-    const fetchFn =
-      this.config.ollamaThink !== undefined
-        ? createOllamaThinkFetch(this.config.baseUrl, this.config.ollamaThink)
-        : undefined;
+    // Always wrap: the wrapper attaches X-Client-* attribution headers on
+    // every call (proxy logs distinguish tdai-gateway from interactive
+    // clients); the Ollama-native think rewrite only kicks in when
+    // ollamaThink is configured. Gating the whole wrapper on ollamaThink
+    // used to drop attribution on every construction path that didn't
+    // thread the field through (e.g. the SkillExtractor config below).
+    const fetchFn = createOllamaThinkFetch(this.config.baseUrl, this.config.ollamaThink);
     const provider = createOpenAI({
       baseURL: this.config.baseUrl,
       apiKey: this.config.apiKey,
-      ...(fetchFn ? { fetch: fetchFn } : {}),
+      fetch: fetchFn,
     });
 
     // Select tools based on mode + storage
@@ -484,10 +487,19 @@ export class StandaloneLLMRunner implements LLMRunner {
       }
 
       if (toolChoice === "required" && !steps.some(stepHadToolCalls)) {
-        this.logger?.warn?.(
-          `${TAG} run() text-only response for taskId=${params.taskId} — ` +
-            "no tool calls executed; L2/L3 file writes will be empty",
-        );
+        if (params.textAcceptable) {
+          // Caller has a text fallback (persona parses the doc out of text);
+          // a text-only run is a valid outcome, not a failure.
+          this.logger?.info?.(
+            `${TAG} run() text-only response for taskId=${params.taskId} — ` +
+              "no tool calls; caller accepts text fallback",
+          );
+        } else {
+          this.logger?.warn?.(
+            `${TAG} run() text-only response for taskId=${params.taskId} — ` +
+              "no tool calls executed; L2/L3 file writes will be empty",
+          );
+        }
       }
 
       // Metric

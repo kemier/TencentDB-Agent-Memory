@@ -214,6 +214,9 @@ export class PersonaGenerator {
         prompt: userPrompt,
         taskId: "persona-generation",
         toolChoice: "required",
+        // persona.md is written from the text fallback when the model skips
+        // tools (observed on strata): text-only is a valid outcome here.
+        textAcceptable: true,
         maxIterations: 6,
         timeoutMs: 180_000,
         // 显式覆盖模型 catalog 值，与 prompt 的 1200/2000 字约束对齐，防止输出失控被截断（finishReason=length）

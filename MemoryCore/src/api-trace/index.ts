@@ -17,6 +17,10 @@ export {
   type ApiRequestContext,
 } from "./api-request-context.js";
 export {
+  extractClientIdentity,
+  type ClientIdentity,
+} from "./client-identity.js";
+export {
   logApiTrace,
   type ApiTraceLayer,
   type ApiTraceLevel,

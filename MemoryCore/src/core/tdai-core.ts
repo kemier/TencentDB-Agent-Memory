@@ -51,7 +51,7 @@ import {
 import { MemoryPipelineManager } from "../utils/pipeline-manager.js";
 import { CheckpointManager } from "../utils/checkpoint.js";
 import { SessionFilter } from "../utils/session-filter.js";
-import { StandaloneLLMRunner, StandaloneLLMRunnerFactory } from "../adapters/standalone/llm-runner.js";
+import { type StandaloneLLMConfig, StandaloneLLMRunner, StandaloneLLMRunnerFactory } from "../adapters/standalone/llm-runner.js";
 import { resolveStandaloneLlmForRuntime } from "../adapters/standalone/llm-provider-resolver.js";
 import { MetricTrackingRunnerFactory } from "./report/metric-tracking-runner.js";
 import type { L3JevExecutionContext, L2SceneDiffDiagnostic } from "./persona/jev-gate.js";
@@ -645,6 +645,7 @@ export class TdaiCore {
     maxTokens: number;
     timeoutMs: number;
     stream: boolean;
+    ollamaThink?: StandaloneLLMConfig["ollamaThink"];
   } {
     const resolved = resolveStandaloneLlmForRuntime(this.cfg.llm, this.instanceId);
     return {
@@ -654,6 +655,12 @@ export class TdaiCore {
       maxTokens: resolved.maxTokens ?? 4096,
       timeoutMs: resolved.timeoutMs ?? 120_000,
       stream: resolved.stream ?? false,
+      // ollamaThink 之前在这里被丢弃：gateway 侧 runner 因此永远不启用
+      // createOllamaThinkFetch —— yaml 配置的 think 抑制与 X-Client-* 归因头
+      // （proxy 日志区分 tdai-gateway 与交互式客户端）都落空。透传修复。
+      ...(resolved.ollamaThink !== undefined
+        ? { ollamaThink: resolved.ollamaThink }
+        : {}),
     };
   }
 

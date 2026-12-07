@@ -1,0 +1,41 @@
+/**
+ * 客户端归因头提取 —— 与 responses-vllm-proxy `conn_id_middleware` 同一套约定：
+ * `X-Client-Name`（客户端类型，如 vscode-acp / claude-code-acp / happier）+
+ * `X-Client-Id`（进程级实例 id，8 hex）。
+ *
+ * 头值走与 proxy 侧相同的形状约束：printable ASCII、排除 `/` `[` `]`
+ * （日志行 / tag 分隔符）、限长。不满足形状一律当作不存在（fail-closed，
+ * 防日志注入）。提取结果挂在 ApiRequestContext 上，由 logApiTrace 合并进
+ * 每条 stdout JSON（client_name / client_id 字段）。
+ */
+import type { IncomingHttpHeaders } from "node:http";
+
+const MAX_NAME_LEN = 32;
+const MAX_ID_LEN = 16;
+
+function sanitize(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (!value || value.length > maxLen) return undefined;
+  for (const ch of value) {
+    const code = ch.codePointAt(0);
+    if (code === undefined || code < 0x21 || code > 0x7e) return undefined;
+    if (ch === "/" || ch === "[" || ch === "]") return undefined;
+  }
+  return value;
+}
+
+export interface ClientIdentity {
+  clientName?: string;
+  clientId?: string;
+}
+
+/** 从入站 HTTP 头提取客户端归因；两个头都缺失/不合法时返回空对象。 */
+export function extractClientIdentity(headers: IncomingHttpHeaders): ClientIdentity {
+  const out: ClientIdentity = {};
+  const name = sanitize(headers["x-client-name"], MAX_NAME_LEN);
+  const id = sanitize(headers["x-client-id"], MAX_ID_LEN);
+  if (name) out.clientName = name;
+  if (id) out.clientId = id;
+  return out;
+}
