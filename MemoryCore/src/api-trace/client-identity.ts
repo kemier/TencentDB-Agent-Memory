@@ -31,6 +31,15 @@ export interface ClientIdentity {
 }
 
 /** 从入站 HTTP 头提取客户端归因；两个头都缺失/不合法时返回空对象。 */
+/** 入站 W3C traceparent（透传给 proxy 的出站调用用）；非法/缺失返回 undefined。 */
+export function extractTraceparent(headers: IncomingHttpHeaders): string | undefined {
+  const raw = headers["traceparent"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return /^\d{2}-[0-9a-f]{32}-[0-9a-f]{16}-\d{2}$/.test(trimmed) ? trimmed : undefined;
+}
+
 export function extractClientIdentity(headers: IncomingHttpHeaders): ClientIdentity {
   const out: ClientIdentity = {};
   const name = sanitize(headers["x-client-name"], MAX_NAME_LEN);

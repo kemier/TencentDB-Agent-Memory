@@ -40,6 +40,7 @@ import {
 } from "./meta-api-trace.js";
 import {
   extractClientIdentity,
+  extractTraceparent,
   getApiTraceConfig,
   runWithApiRequestContext,
 } from "../../api-trace/index.js";
@@ -602,6 +603,7 @@ export async function handleV3MetaRoute(
         userId: ctx.userId,
         // 客户端归因（X-Client-Name / X-Client-Id），见 client-identity.ts
         ...extractClientIdentity(req.headers),
+        traceparent: extractTraceparent(req.headers),
       },
       async () => {
         logMetaApiEntry(traceCtx, body);

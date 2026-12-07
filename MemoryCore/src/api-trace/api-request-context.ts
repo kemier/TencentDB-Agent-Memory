@@ -17,6 +17,12 @@ export interface ApiRequestContext {
    */
   clientName?: string;
   clientId?: string;
+  /**
+   * 入站 W3C traceparent（透传字段）：emitter 把当前 trace 带进来时，网关对
+   * proxy 的出站调用原样转发，proxy 的 inbound-join 会把这次 embedding /
+   * summarization 挂进 emitter 的 trace，而不是孤立 trace。
+   */
+  traceparent?: string;
 }
 
 export const apiRequestStorage = new AsyncLocalStorage<ApiRequestContext>();

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+
+import { getApiRequestContext } from '../../api-trace/api-request-context.js';
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 
 /** Ollama thinking mode for native /api/chat (ignored by plain OpenAI backends). */
@@ -17,6 +19,12 @@ export function withClientAttribution(init: RequestInit | undefined): RequestIni
   const headers = new Headers(init?.headers);
   headers.set('X-Client-Name', 'tdai-gateway');
   headers.set('X-Client-Id', CLIENT_INSTANCE_ID);
+  // 透传入站 traceparent：emitter 把当前 trace 带进网关时，proxy 的
+  // inbound-join 会把这次 embedding/summarization 挂进 emitter 的 trace。
+  const traceparent = getApiRequestContext()?.traceparent;
+  if (traceparent) {
+    headers.set('traceparent', traceparent);
+  }
   return { ...init, headers };
 }
 
