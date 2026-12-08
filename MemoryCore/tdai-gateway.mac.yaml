@@ -102,7 +102,11 @@ memory:
 
   embedding:
     provider: "openai"
-    baseUrl: "http://127.0.0.1:11434/v1"
+    # 2026-12-08: route embeddings through the proxy (:8317) instead of直连
+    # Ollama (:11434) so embedding calls land in proxy logs/OTel spans with
+    # the same X-Client-* attribution as the LLM traffic — one graph for both.
+    # model stays the proxy catalog alias (bge-m3 → bge-m3:latest on mac).
+    baseUrl: "http://127.0.0.1:8317/v1"
     apiKey: "ollama"
     model: "bge-m3"
     dimensions: 1024
