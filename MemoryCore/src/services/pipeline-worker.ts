@@ -16,7 +16,8 @@
 
 import type { IStateBackend, TaskPayload } from "../core/state/types.js";
 import { buildPipelineTimerMember } from "../core/state/timer-member.js";
-import { serializeTraceContext } from "../core/report/trace-propagation.js";
+import { deserializeTraceContext, serializeTraceContext } from "../core/report/trace-propagation.js";
+import { getApiTraceConfig, runWithApiRequestContext } from "../api-trace/index.js";
 import { obsLogger } from "../core/report/obs-logger.js";
 
 // ============================
@@ -1112,6 +1113,34 @@ export class PipelineWorker {
   }
 
   private async executeTask(task: TaskPayload, signal?: AbortSignal): Promise<void> {
+    // Restore the enqueuing request's trace context so embedding/proxy calls
+    // spawned by this task join the triggering trace instead of opening a
+    // standalone one. Prefer the HTTP pass-through traceparent captured at
+    // enqueue (works without an active OTel backend); fall back to the
+    // serialized OTel context in task.data. Tasks with neither (purely
+    // scheduled jobs) run unchanged, without a request context.
+    const traceparent = this.resolveTaskTraceparent(task);
+    if (!traceparent) return this.runTaskSwitch(task, signal);
+    return runWithApiRequestContext(
+      {
+        requestId: task.id,
+        route: `pipeline:${task.type}`,
+        module: getApiTraceConfig().policy.module,
+        traceparent,
+      },
+      () => this.runTaskSwitch(task, signal),
+    );
+  }
+
+  private resolveTaskTraceparent(task: TaskPayload): string | undefined {
+    const direct = (task.data as Record<string, unknown> | undefined)?._apiTraceparent;
+    if (typeof direct === "string" && direct) return direct;
+    const { parentSpanContext } = deserializeTraceContext(task.data);
+    if (!parentSpanContext) return undefined;
+    return `00-${parentSpanContext.traceId}-${parentSpanContext.spanId}-${(parentSpanContext.traceFlags & 0xff).toString(16).padStart(2, "0")}`;
+  }
+
+  private async runTaskSwitch(task: TaskPayload, signal?: AbortSignal): Promise<void> {
     switch (task.type) {
       case "L1": return this.executor.executeL1(task, signal);
       case "L2": return this.executor.executeL2(task, signal);

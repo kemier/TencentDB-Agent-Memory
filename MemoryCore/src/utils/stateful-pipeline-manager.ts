@@ -24,6 +24,7 @@ import type { PipelineSessionState as CheckpointPipelineSessionState } from "./c
 import { SessionFilter } from "./session-filter.js";
 import { report } from "../core/report/reporter.js";
 import { serializeTraceContext } from "../core/report/trace-propagation.js";
+import { getApiRequestContext } from "../api-trace/index.js";
 
 // ============================
 // Types (兼容原 pipeline-manager.ts 导出)
@@ -208,7 +209,7 @@ export class StatefulPipelineManager {
       teamId,
       agentId,
       priority: 0,
-      data: { instanceId: effectiveInstanceId, teamId, agentId, ...serializeTraceContext() },
+      data: { instanceId: effectiveInstanceId, teamId, agentId, ...serializeTraceContext(), ...this.traceparentData() },
       createdAt: now,
     };
 
@@ -277,7 +278,7 @@ export class StatefulPipelineManager {
       teamId,
       agentId,
       priority: 0,
-      data: { instanceId: effectiveInstanceId, teamId, agentId },
+      data: { instanceId: effectiveInstanceId, teamId, agentId, ...this.traceparentData() },
       createdAt: Date.now(),
     });
 
@@ -367,6 +368,17 @@ export class StatefulPipelineManager {
    * task with `triggeredBy: "drain"` — drain enqueues should pass the same
    * dedup checks as threshold-triggered tasks.
    */
+  /**
+   * ALS 透传 traceparent（入队时所在 HTTP 请求上下文），写进
+   * TaskPayload.data._apiTraceparent。worker 消费时恢复它，让 task 派生的
+   * embedding/proxy 调用挂进触发 trace 而不是孤立 trace。入队不在请求上下文
+   * 内时返回空对象。
+   */
+  private traceparentData(): Record<string, string> {
+    const traceparent = getApiRequestContext()?.traceparent;
+    return traceparent ? { _apiTraceparent: traceparent } : {};
+  }
+
   async enqueueL1Drain(sessionKey: string, instanceId?: string, teamId?: string, agentId?: string): Promise<void> {
     if (this.destroyed) return;
     const effectiveId = instanceId ?? this.defaultInstanceId;
@@ -383,7 +395,7 @@ export class StatefulPipelineManager {
       teamId,
       agentId,
       priority: 0,
-      data: { instanceId: effectiveId, teamId, agentId, ...serializeTraceContext() },
+      data: { instanceId: effectiveId, teamId, agentId, ...serializeTraceContext(), ...this.traceparentData() },
       createdAt: now,
     });
     this.logger?.debug?.(
