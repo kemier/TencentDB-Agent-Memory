@@ -55,11 +55,17 @@ export async function createObservabilityBackend(
     case "internal": {
       const privateModule = await loadInternalBackend();
       if (!privateModule) {
+        // 私有模块缺失时：若配置启用了 otel/langfuse，回退到 OTLP backend
+        // （门面层产生真 span，由 server.ts 初始化的 SDK + LangfuseFilteringProcessor 转发）；
+        // 完全没开 observability 时才回退 console。
+        const obsEnabled = Boolean(config.otel?.enabled || config.langfuse?.enabled);
         console.warn(
           `${TAG} Internal observability backend requested but private module not available. ` +
-          `Falling back to console backend. Install the private submodule for full observability.`,
+          (obsEnabled
+            ? `Falling back to OTLP backend (otel.enabled=${Boolean(config.otel?.enabled)}, langfuse.enabled=${Boolean(config.langfuse?.enabled)}).`
+            : `Falling back to console backend. Install the private submodule for full observability.`),
         );
-        const backend = new ConsoleObservabilityBackend();
+        const backend = obsEnabled ? new OtlpObservabilityBackend() : new ConsoleObservabilityBackend();
         await backend.initialize(config);
         return backend;
       }

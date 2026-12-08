@@ -1,10 +1,28 @@
 import { randomUUID } from 'node:crypto';
 
+import { context, trace } from '@opentelemetry/api';
 import { getApiRequestContext } from '../../api-trace/api-request-context.js';
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 
 /** Ollama thinking mode for native /api/chat (ignored by plain OpenAI backends). */
 export type OllamaThinkMode = boolean | 'low' | 'medium' | 'high';
+
+/**
+ * 当前活动 OTel span 的 traceparent（如 embedding 路径上的 gen_ai.embeddings span）。
+ * 有活动 span 时以它为 parent，proxy 侧 span 会直接挂进 MemoryCore 业务 span 之下，
+ * 在 Langfuse 里形成完整树；SDK 未初始化或无活动 span 时返回 undefined。
+ */
+function activeSpanTraceparent(): string | undefined {
+  try {
+    const span = trace.getSpan(context.active());
+    const sc = span?.spanContext?.();
+    if (!sc?.traceId || !sc?.spanId) return undefined;
+    const flags = (sc.traceFlags ?? 0).toString(16).padStart(2, '0');
+    return `00-${sc.traceId}-${sc.spanId}-${flags}`;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * 客户端归因（与 responses-vllm-proxy 的 X-Client-Name / X-Client-Id 约定一致）。
@@ -19,9 +37,10 @@ export function withClientAttribution(init: RequestInit | undefined): RequestIni
   const headers = new Headers(init?.headers);
   headers.set('X-Client-Name', 'tdai-gateway');
   headers.set('X-Client-Id', CLIENT_INSTANCE_ID);
-  // 透传入站 traceparent：emitter 把当前 trace 带进网关时，proxy 的
-  // inbound-join 会把这次 embedding/summarization 挂进 emitter 的 trace。
-  const traceparent = getApiRequestContext()?.traceparent;
+  // 透传 traceparent：优先当前活动 OTel span（挂在业务 span 之下），
+  // 无活动 span 时回退入站 traceparent（emitter 把当前 trace 带进网关时，
+  // proxy 的 inbound-join 会把这次 embedding/summarization 挂进 emitter 的 trace）。
+  const traceparent = activeSpanTraceparent() ?? getApiRequestContext()?.traceparent;
   if (traceparent) {
     headers.set('traceparent', traceparent);
   }

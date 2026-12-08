@@ -665,6 +665,16 @@ export class OtlpObservabilityBackend implements IObservabilityBackend {
     const otelConfig = config.otel;
 
     if (!otelConfig?.enabled) {
+      // langfuse-only 模式：OTel SDK 由 server.ts（otel-sdk-init.ts）单独初始化，
+      // 这里只需加载 @opentelemetry/api 运行时，让门面层 withSpan/wrapWithTrace
+      // 产生真 span（经全局 TracerProvider 上的 LangfuseFilteringProcessor 过滤转发）。
+      if (config.langfuse?.enabled) {
+        const runtime = await loadOTelRuntime();
+        if (!runtime) {
+          console.warn(`${TAG} @opentelemetry/api not installed. Langfuse span forwarding disabled.`);
+        }
+        return;
+      }
       console.warn(`${TAG} OTLP backend requested but otel.enabled is false. All observability will be no-op.`);
       return;
     }

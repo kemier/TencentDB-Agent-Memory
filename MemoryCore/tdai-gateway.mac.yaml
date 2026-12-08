@@ -140,4 +140,5 @@ observability:
   kafka:
     enabled: false
   langfuse:
-    enabled: false
+    # host/publicKey/secretKey 走 env 兜底（launchd plist 注入 LANGFUSE_*）
+    enabled: true

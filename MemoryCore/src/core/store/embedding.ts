@@ -15,6 +15,8 @@
 
 import type { Logger } from "../types.js";
 import { withClientAttribution } from "../../adapters/standalone/ollama-openai-fetch.js";
+import { withSpan } from "../report/trace-middleware.js";
+import type { ISpan } from "../report/types.js";
 
 // ============================
 // Types
@@ -519,6 +521,25 @@ export class OpenAIEmbeddingService implements EmbeddingService {
   }
 
   private async _callApi(texts: string[], timeoutOverride?: number): Promise<Float32Array[]> {
+    // gen_ai.embeddings span：走 Langfuse 过滤转发（ai./gen_ai. 前缀放行），
+    // parent context 由 wrapWithTrace/withSpan 链提供（继承调用方 traceparent），
+    // SDK 未初始化时 withSpan 自动降级 noop，零开销。
+    return withSpan(
+      "gen_ai.embeddings",
+      {
+        "gen_ai.operation.name": "embeddings",
+        "gen_ai.request.model": this.model,
+        ...(this.providerName ? { "gen_ai.provider.name": this.providerName } : {}),
+      },
+      (span) => this._callApiTraced(texts, timeoutOverride, span),
+    );
+  }
+
+  private async _callApiTraced(
+    texts: string[],
+    timeoutOverride?: number,
+    span?: ISpan,
+  ): Promise<Float32Array[]> {
     const body: Record<string, unknown> = {
       input: texts,
       model: this.model,
@@ -576,6 +597,10 @@ export class OpenAIEmbeddingService implements EmbeddingService {
           }
 
           const json = (await resp.json()) as OpenAIEmbeddingResponse;
+
+          if (typeof json.usage?.prompt_tokens === "number" && span?.setAttribute) {
+            span.setAttribute("gen_ai.usage.input_tokens", json.usage.prompt_tokens);
+          }
 
           if (!json.data || !Array.isArray(json.data)) {
             throw new Error("Embedding API returned unexpected format: missing 'data' array");
