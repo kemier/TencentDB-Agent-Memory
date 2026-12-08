@@ -663,6 +663,16 @@ export function classifyError(err: Error): "transient" | "permanent" {
   // ── permanent 优先匹配：显式的 4xx 数据/schema 错 ──
   // HTTP 400 / 422
   if (/(^|[^\d])(400|422)([^\d]|$)/.test(msg)) return "permanent";
+  // Terse HTTP statusTexts ("Bad Request") carry no digits: the proxy's
+  // context-overflow rejection reaches us as exactly that. Match the terse
+  // texts and the overflow phrasing so these cap at permanentMaxRetries
+  // instead of retrying forever on the transient fallback.
+  if (msg.includes("bad request") || msg.includes("unprocessable entity")) {
+    return "permanent";
+  }
+  if (msg.includes("estimated tokens") || msg.includes("context length")) {
+    return "permanent";
+  }
   // JSON 解析错 / schema 校验错 / "invalid response" 类
   if (
     msg.includes("json.parse") ||

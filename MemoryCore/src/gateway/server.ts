@@ -2297,16 +2297,19 @@ export class TdaiGateway {
       `[skill-extractor] resolved LLM: provider=${llmCfg.provider ?? "openai"}, model=${effective.model}, baseUrl=${effective.baseUrl}`,
     );
 
+    // skill.extraction.model overrides the base llm for this stage (the yaml
+    // routes skill extraction to strata; without this the base mac model ran
+    // it with the stage's maxTokens and the proxy overflow-rejected it).
+    const cfg = this.core.getResolvedSkillConfig();
     const llmRunner = new StandaloneLLMRunner({
       config: {
         baseUrl: effective.baseUrl,
         apiKey: effective.apiKey,
-        model: effective.model ?? "default",
+        model: cfg?.extraction?.model ?? effective.model ?? "default",
         timeoutMs: effective.timeoutMs ?? 120_000,
         stream: effective.stream ?? false,
       },
     });
-    const cfg = this.core.getResolvedSkillConfig();
     return new SkillExtractorClass({
       core: skillCore,
       runner: llmRunner,
