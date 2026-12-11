@@ -152,6 +152,32 @@ export function mapAiTelemetryToLangfuseAttrs(
   return out;
 }
 
+/**
+ * 计费正主是网关(vllm-proxy):它的 span 对每笔上游调用都带服务端真实 usage。
+ * MemoryCore 的 ai.* span 若把 usage 也转发给 Langfuse,同一调用会被算两遍钱
+ * (Langfuse 从 `ai.usage.*`、`gen_ai.usage.*`、`langfuse.observation.usage_details`
+ * 都会派生 usage 并计价)。转发前在这里统一剥离;span 的时序、模型名、
+ * metadata 不受影响。返回新对象,不修改入参。
+ */
+export function stripBillingAttributes(
+  attrs: Record<string, unknown> | undefined | null,
+): Record<string, unknown> {
+  if (!attrs || typeof attrs !== "object") return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(attrs)) {
+    if (
+      key.startsWith("ai.usage.") ||
+      key.startsWith("gen_ai.usage.") ||
+      key === "langfuse.observation.usage_details" ||
+      key === "langfuse.observation.cost_details"
+    ) {
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
 // ============================
 // LangfuseFilteringProcessor（门面层）
 // ============================
@@ -214,7 +240,10 @@ export class LangfuseFilteringProcessor implements ISpanProcessor {
         // 在导出前把 Vercel AI SDK 的 metadata 翻译成 Langfuse 原生属性，
         // 这样 Langfuse UI 上的 Trace name / SessionId / UserId / Tags 才生效。
         // 为避免影响 span 后续被其他 processor 使用，这里构造一个浅拷贝 span 对象。
-        const enrichedAttrs = mapAiTelemetryToLangfuseAttrs(s.attributes);
+        // 计费归网关:转发前剥离 usage/cost 属性(见 stripBillingAttributes)。
+        const enrichedAttrs = stripBillingAttributes(
+          mapAiTelemetryToLangfuseAttrs(s.attributes),
+        );
         const enrichedSpan =
           enrichedAttrs === s.attributes
             ? span
@@ -224,8 +253,13 @@ export class LangfuseFilteringProcessor implements ISpanProcessor {
         // 使用真正的 exporter 发送到 Langfuse OTLP 端点
         this._exporter.export([enrichedSpan], () => {});
       } else if (this._processor) {
-        // 委托给 ILLMTraceBackend 的 processor
-        this._processor.onEnd(span);
+        // 委托给 ILLMTraceBackend 的 processor。计费归属与 exporter 路径同一
+        // 决策点:同样剥离 usage/cost 后再转发。
+        this._processor.onEnd(
+          Object.assign(Object.create(Object.getPrototypeOf(span) ?? {}), span, {
+            attributes: stripBillingAttributes(s.attributes),
+          }),
+        );
       }
     } catch {
       // 静默失败，不影响其他 SpanProcessor
