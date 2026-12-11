@@ -507,6 +507,11 @@ export class OtlpTraceMiddleware implements ITraceMiddleware {
     if (instanceId) span.setAttribute("instance_id", instanceId);
     const reqId = (req.headers["x-qcloud-transaction-id"] ?? req.headers["x-request-id"] ?? "") as string;
     if (reqId) span.setAttribute("req_id", reqId);
+    // happier 客户端在会话级调用上发送 x-session-id(与 proxy inbound 同一约定):
+    // 盖成 langfuse.session.id,MemoryCore 的 span 才能像客户端 tool span 一样
+    // 在 Langfuse 里归因到会话。
+    const sessionId = (req.headers["x-session-id"] ?? "") as string;
+    if (sessionId) span.setAttribute("langfuse.session.id", sessionId);
 
     const spanContext = _runtime.trace.setSpan(parentContext, span);
     const traceId = span.spanContext().traceId;
