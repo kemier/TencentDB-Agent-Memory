@@ -441,6 +441,18 @@ const ROUTE_SPAN_NAMES: Record<string, string> = {
   "POST /seed": "core.seed",
 };
 
+const ROUTE_SPAN_FALLBACK_NAME = "core.request";
+
+/**
+ * HTTP 路由 SERVER span 名集合(所有者导出,勿手抄)。它们是请求内 gen_ai.*
+ * 子 span 的 trace 拓扑父节点:过滤转发层丢弃它们会让子 span 悬空
+ * (2026-12-11 实测:recall → gen_ai.embeddings 父节点缺失)。
+ */
+export const ROUTE_SPAN_NAME_SET: ReadonlySet<string> = new Set([
+  ...Object.values(ROUTE_SPAN_NAMES),
+  ROUTE_SPAN_FALLBACK_NAME,
+]);
+
 /**
  * OTLP HTTP Trace 中间件 — 为每个 HTTP 请求创建 SERVER Span。
  */
@@ -474,7 +486,7 @@ export class OtlpTraceMiddleware implements ITraceMiddleware {
     });
 
     const routeKey = `${method} ${pathname}`;
-    const spanName = ROUTE_SPAN_NAMES[routeKey] ?? "core.request";
+    const spanName = ROUTE_SPAN_NAMES[routeKey] ?? ROUTE_SPAN_FALLBACK_NAME;
 
     const tracer = _runtime.trace.getTracer(TRACER_NAME);
     const span = tracer.startSpan(

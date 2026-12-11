@@ -14,7 +14,23 @@
  */
 
 import { getObservabilityBackend } from "./factory.js";
+import { ROUTE_SPAN_NAME_SET } from "./otlp-backend.js";
+import { TASK_SPAN_NAMES } from "./traced-task-executor.js";
 import type { ISpanProcessor } from "./types.js";
+
+/**
+ * Pipeline 任务 span 名集合（所有者 traced-task-executor 导出，勿手抄）。
+ * 任务 span 是其 LLM 子 span 的父节点：丢弃它而放行子 span 会在 Langfuse
+ * 留下悬空 parent id（2026-12-11 实测：extraction trace 根节点缺失）。
+ */
+const TASK_SPAN_NAME_SET = new Set(Object.values(TASK_SPAN_NAMES));
+
+/**
+ * HTTP 路由 SERVER span 名集合（所有者 otlp-backend 导出，勿手抄）。它们是
+ * 请求内 gen_ai.* 子 span 的 trace 拓扑父节点（如 recall → gen_ai.embeddings）：
+ * 丢弃即悬空。请求级 span、每 API 调用一条（/health 已跳过），放行不违背
+ * 本过滤器压制内部工程 span 流量的初衷。
+ */
 
 // ============================
 // 配置类型（保持向后兼容导出）
@@ -231,8 +247,14 @@ export class LangfuseFilteringProcessor implements ISpanProcessor {
   onEnd(span: unknown): void {
     try {
       const s = span as { name?: string; attributes?: Record<string, unknown> };
-      // 统一过滤：只转发 LLM 相关 span
-      if (!s.name || !isLLMRelatedSpan(s.name)) {
+      // 统一过滤：只转发 LLM 相关 span + pipeline 任务 span + HTTP 路由 span
+      // （后两者是其子 span 的拓扑父节点，丢弃即悬空）。
+      if (
+        !s.name ||
+        (!isLLMRelatedSpan(s.name) &&
+          !TASK_SPAN_NAME_SET.has(s.name) &&
+          !ROUTE_SPAN_NAME_SET.has(s.name))
+      ) {
         return;
       }
 

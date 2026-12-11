@@ -15,11 +15,13 @@
 
 import type { TaskPayload } from "../state/types.js";
 import type { TaskExecutor } from "../../services/pipeline-worker.js";
+import { context, isSpanContextValid, trace } from "@opentelemetry/api";
 import { getObservabilityBackend } from "./factory.js";
 import { obsLogger } from "./obs-logger.js";
 
-/** 任务类型 → Span Name 映射 */
-const TASK_SPAN_NAMES: Record<string, string> = {
+/** 任务类型 → Span Name 映射（Langfuse 过滤器据此放行任务 span，避免其
+ *  LLM 子 span 悬空——见 langfuse-span-processor.ts）。 */
+export const TASK_SPAN_NAMES: Record<string, string> = {
   L1: "core.l1.extraction",
   L2: "core.l2.extraction",
   L3: "core.l3.generation",
@@ -111,6 +113,16 @@ export class TracedTaskExecutor implements TaskExecutor {
       "messaging.system": "redis_stream",
       "messaging.operation": "process",
     };
+
+    // 调度器发起的任务（无入站 traceparent，worker 在 ROOT context 中执行）
+    // 的任务 span 是自己 trace 的根：Langfuse 对无名 trace 在 UI 上渲染为
+    // "undefined"，故补 trace 名。带 traceparent 的任务已挂在发起方 trace
+    // 里（trace 名归发起方根 span），不得覆盖。活动 span 判定与 withSpan
+    // 的父子关系同源（ambient context），不重读任务字段。
+    const activeSpanContext = trace.getSpanContext(context.active());
+    if (!activeSpanContext || !isSpanContextValid(activeSpanContext)) {
+      attrs["langfuse.trace.name"] = spanName;
+    }
 
     // 优先路径：使用 withSpan 让 fn 在 active span context 中执行
     if (typeof backend.traceMiddleware?.withSpan === "function") {

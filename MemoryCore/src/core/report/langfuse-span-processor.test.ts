@@ -68,4 +68,60 @@ describe("LangfuseFilteringProcessor usage stripping", () => {
     processor.onEnd(span);
     expect((span.attributes as Record<string, unknown>)["ai.usage.inputTokens"]).toBe(42);
   });
+
+  /**
+   * Pipeline task spans (core.l1.extraction & co) are the PARENT of the LLM
+   * spans their task produces. Dropping them while forwarding the children
+   * leaves dangling parent ids in Langfuse (observed 2026-12-11: extraction
+   * trace root missing). Task spans are therefore passed through; other
+   * internal spans (queue/http/gateway) stay filtered.
+   */
+  it("forwards pipeline task spans but keeps other internal spans filtered", () => {
+    const exported: Array<{ name?: string }> = [];
+    const processor = new LangfuseFilteringProcessor({
+      export: (spans: unknown[]) => exported.push(...(spans as typeof exported)),
+    });
+
+    processor.onEnd({ name: "core.l1.extraction", attributes: { session_id: "s1" } });
+    expect(exported.map((s) => s.name)).toEqual(["core.l1.extraction"]);
+
+    processor.onEnd({ name: "core.queue.task", attributes: {} });
+    processor.onEnd({ name: "http.server.request", attributes: {} });
+    expect(exported).toHaveLength(1);
+  });
+
+  /**
+   * HTTP route SERVER spans (core.recall & co, otlp-backend ROUTE_SPAN_NAMES)
+   * are the trace-topology parent of the gen_ai.* spans their request emits
+   * (e.g. recall → gen_ai.embeddings). Dropping them leaves dangling parent
+   * ids in Langfuse (observed 2026-12-11: embeddings parent missing). They
+   * are request-scoped (one per API call, /health skipped), so passing them
+   * through does not reintroduce the internal-span traffic the filter exists
+   * to suppress.
+   */
+  it("forwards HTTP route spans but keeps other engineering spans filtered", () => {
+    const exported: Array<{ name?: string }> = [];
+    const processor = new LangfuseFilteringProcessor({
+      export: (spans: unknown[]) => exported.push(...(spans as typeof exported)),
+    });
+
+    for (const name of [
+      "core.recall",
+      "core.search.memories",
+      "core.capture",
+      "core.request",
+    ]) {
+      processor.onEnd({ name, attributes: { "http.method": "POST" } });
+    }
+    expect(exported.map((s) => s.name)).toEqual([
+      "core.recall",
+      "core.search.memories",
+      "core.capture",
+      "core.request",
+    ]);
+
+    processor.onEnd({ name: "core.store.index", attributes: {} });
+    processor.onEnd({ name: "gateway.internal", attributes: {} });
+    expect(exported).toHaveLength(4);
+  });
 });

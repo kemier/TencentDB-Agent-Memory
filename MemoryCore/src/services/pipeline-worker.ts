@@ -17,6 +17,7 @@
 import type { IStateBackend, TaskPayload } from "../core/state/types.js";
 import { buildPipelineTimerMember } from "../core/state/timer-member.js";
 import { deserializeTraceContext, serializeTraceContext } from "../core/report/trace-propagation.js";
+import { runInTraceparentContext } from "../core/report/otel-context.js";
 import { getApiTraceConfig, runWithApiRequestContext } from "../api-trace/index.js";
 import { obsLogger } from "../core/report/obs-logger.js";
 
@@ -1119,6 +1120,16 @@ export class PipelineWorker {
     // enqueue (works without an active OTel backend); fall back to the
     // serialized OTel context in task.data. Tasks with neither (purely
     // scheduled jobs) run unchanged, without a request context.
+    //
+    // Two contexts are restored, for two different readers:
+    // - the API-request ALS feeds outbound HTTP header injection (traceparent
+    //   on proxy calls when no OTel span is active);
+    // - the OTel context parents the spans created inside the task (task span,
+    //   AI SDK spans). The worker loop runs in ROOT context on purpose
+    //   (runInRootContext — no parasitic inheritance from the starter
+    //   request), so without this the task's spans would open a fresh trace
+    //   even when the traceparent was captured. Each task joins only ITS
+    //   OWN triggering trace; the loop itself stays detached.
     const traceparent = this.resolveTaskTraceparent(task);
     if (!traceparent) return this.runTaskSwitch(task, signal);
     return runWithApiRequestContext(
@@ -1128,7 +1139,7 @@ export class PipelineWorker {
         module: getApiTraceConfig().policy.module,
         traceparent,
       },
-      () => this.runTaskSwitch(task, signal),
+      () => runInTraceparentContext(traceparent, () => this.runTaskSwitch(task, signal)),
     );
   }
 
