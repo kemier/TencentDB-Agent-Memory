@@ -213,7 +213,13 @@ export function createSkillTools(opts: CreateSkillToolsOptions) {
             ...writeIds, skill_id, expected_version,
             files: [{ path, content, encoding: encoding ?? "utf-8", mime_type, is_executable }],
           });
-          auditSink.push({ action: "files_write", name: r.name, skill_id, version: r.version });
+          auditSink.push({
+            action: "files_write",
+            name: r.name,
+            skill_id,
+            version: r.version,
+            file_path: path,
+          });
           return JSON.stringify({ ok: true, version: r.version });
         } catch (e) { return jsonError(e); }
       },

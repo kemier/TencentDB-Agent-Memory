@@ -21,6 +21,7 @@ import type {
 import { metricProducer } from "../report/kafka-metric-producer.js";
 import { trace } from "../report/trace.js";
 import { obsLogger } from "../report/obs-logger.js";
+import { recordExtractedSkills, withSkillExtractSpan } from "./skill-extract-trace.js";
 
 const TAG = "[skill-extractor]";
 
@@ -269,25 +270,45 @@ export class SkillExtractor {
 
     let text: string;
     try {
-      text = await this.runner.run({
-        prompt,
-        systemPrompt: effectiveSystemPrompt,
-        tools,
-        enableTools: true,
-        maxIterations: input.options?.max_iterations ?? this.maxIterations,
-        maxTokens: this.maxTokens,
-        taskId: `skill-extract-${input.task_id ?? "unknown"}`,
-        // Langfuse trace 语义：让此次抽取在 Langfuse UI 有稳定 name / 可筛选 tags。
-        // 详见 core/types.ts LLMRunParams 的 traceName/tags/sessionId/userId 注释。
-        traceName: "skill.extract",
-        tags: [
-          "skill-extract",
-          `team:${input.team_id}`,
-          `agent:${input.agent_id}`,
-        ],
+      // generateText 的 span 在 runner 返回前结束。父 span 保持打开，
+      // 回读本次写出的 skill 后再写入根 output。
+      text = await withSkillExtractSpan({
         sessionId: input.session_id,
         userId: input.user_id,
-        instanceId: input.space_id,
+        teamId: input.team_id,
+        agentId: input.agent_id,
+        taskId: input.task_id,
+        reason: input.reason,
+        transcript: truncated,
+        existingSkills: prefixBlock || undefined,
+      }, async (span) => {
+        const summary = await this.runner!.run({
+          prompt,
+          systemPrompt: effectiveSystemPrompt,
+          tools,
+          enableTools: true,
+          maxIterations: input.options?.max_iterations ?? this.maxIterations,
+          maxTokens: this.maxTokens,
+          taskId: `skill-extract-${input.task_id ?? "unknown"}`,
+          // Langfuse trace 语义：让此次抽取在 Langfuse UI 有稳定 name / 可筛选 tags。
+          // 详见 core/types.ts LLMRunParams 的 traceName/tags/sessionId/userId 注释。
+          traceName: "skill.extract",
+          tags: [
+            "skill-extract",
+            `team:${input.team_id}`,
+            `agent:${input.agent_id}`,
+          ],
+          sessionId: input.session_id,
+          userId: input.user_id,
+          instanceId: input.space_id,
+        });
+        await recordExtractedSkills(span, {
+          core: this.core,
+          teamId: input.team_id,
+          candidates: auditSink,
+          summary,
+        });
+        return summary;
       });
     } catch (e) {
       // 一条 warn 汇总失败，包含 task_id / err_name / dur —— Worker 侧再按分类

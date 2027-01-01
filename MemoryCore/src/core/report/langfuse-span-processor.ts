@@ -13,9 +13,11 @@
  * 具体实现由 ILLMTraceBackend 提供。
  */
 
+import { getApiRequestContext } from "../../api-trace/api-request-context.js";
 import { getObservabilityBackend } from "./factory.js";
 import { ROUTE_SPAN_NAME_SET } from "./otlp-backend.js";
 import { TASK_SPAN_NAMES } from "./traced-task-executor.js";
+import { SKILL_EXTRACT_SPAN_NAME } from "../skill/skill-extract-trace.js";
 import type { ISpanProcessor } from "./types.js";
 
 /**
@@ -165,6 +167,34 @@ export function mapAiTelemetryToLangfuseAttrs(
     nonEmptyArr,
   );
 
+  // Langfuse's Model column prefers langfuse.observation.model.name, then
+  // gen_ai.request.model, then gen_ai.response.model. This local instance
+  // currently displays gen_ai.response.model when it is present, so a
+  // successful call shows the proxy backend name while a failed call (no
+  // response model) shows the requested alias. Pin the requested model so
+  // both paths report the name the stage actually asked for.
+  if (out["langfuse.observation.model.name"] === undefined) {
+    const requested = attrs["gen_ai.request.model"] ?? attrs["ai.model.id"];
+    if (typeof requested === "string" && requested.length > 0) {
+      out["langfuse.observation.model.name"] = requested;
+    }
+  }
+
+  return out;
+}
+
+/**
+ * 请求内的 gen_ai span 由 AI SDK 创建，自己不带 Langfuse user。
+ * 入站 x-user-id 已经放进 ApiRequestContext，导出前补上，Users 页才能
+ * 把 MemoryCore 的子 span 归到同一个用户。已有 user 的 span 不覆盖。
+ */
+export function stampRequestUser(
+  attrs: Record<string, unknown> | undefined | null,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = attrs && typeof attrs === "object" ? { ...attrs } : {};
+  if (typeof out["langfuse.user.id"] === "string" && out["langfuse.user.id"]) return out;
+  const userId = getApiRequestContext()?.langfuseUserId;
+  if (userId) out["langfuse.user.id"] = userId;
   return out;
 }
 
@@ -248,12 +278,13 @@ export class LangfuseFilteringProcessor implements ISpanProcessor {
     try {
       const s = span as { name?: string; attributes?: Record<string, unknown> };
       // 统一过滤：只转发 LLM 相关 span + pipeline 任务 span + HTTP 路由 span
-      // （后两者是其子 span 的拓扑父节点，丢弃即悬空）。
+      // + skill.extract 根 span（后三者是其子 span 的拓扑父节点，丢弃即悬空）。
       if (
         !s.name ||
         (!isLLMRelatedSpan(s.name) &&
           !TASK_SPAN_NAME_SET.has(s.name) &&
-          !ROUTE_SPAN_NAME_SET.has(s.name))
+          !ROUTE_SPAN_NAME_SET.has(s.name) &&
+          s.name !== SKILL_EXTRACT_SPAN_NAME)
       ) {
         return;
       }
@@ -264,7 +295,7 @@ export class LangfuseFilteringProcessor implements ISpanProcessor {
         // 为避免影响 span 后续被其他 processor 使用，这里构造一个浅拷贝 span 对象。
         // 计费归网关:转发前剥离 usage/cost 属性(见 stripBillingAttributes)。
         const enrichedAttrs = stripBillingAttributes(
-          mapAiTelemetryToLangfuseAttrs(s.attributes),
+          stampRequestUser(mapAiTelemetryToLangfuseAttrs(s.attributes)),
         );
         const enrichedSpan =
           enrichedAttrs === s.attributes
@@ -279,7 +310,7 @@ export class LangfuseFilteringProcessor implements ISpanProcessor {
         // 决策点:同样剥离 usage/cost 后再转发。
         this._processor.onEnd(
           Object.assign(Object.create(Object.getPrototypeOf(span) ?? {}), span, {
-            attributes: stripBillingAttributes(s.attributes),
+            attributes: stripBillingAttributes(stampRequestUser(s.attributes)),
           }),
         );
       }

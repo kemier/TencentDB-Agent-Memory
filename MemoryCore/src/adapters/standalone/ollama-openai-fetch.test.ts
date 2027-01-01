@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createOllamaThinkFetch, normalizeOpenAiChatCompletion } from "./ollama-openai-fetch.js";
+import { runWithApiRequestContext } from "../../api-trace/api-request-context.js";
+import { createOllamaThinkFetch, normalizeOpenAiChatCompletion, withClientAttribution } from "./ollama-openai-fetch.js";
 
 describe("normalizeOpenAiChatCompletion", () => {
   it("stringifies Ollama object arguments and fills type", () => {
@@ -112,5 +113,25 @@ describe("createOllamaThinkFetch", () => {
     expect(seenBody.messages?.[0].tool_calls?.[0].function.arguments).toEqual({ query: "hi" });
     const body = await res.json() as { choices: Array<{ message: { content: string } }> };
     expect(body.choices[0].message.content).toBe("ok");
+  });
+});
+
+describe("withClientAttribution", () => {
+  it("forwards the inbound Langfuse user to the proxy", () => {
+    const headers = runWithApiRequestContext(
+      {
+        requestId: "r1",
+        route: "/v3/conversation/add",
+        module: "memory",
+        langfuseUserId: "zaedinzeng",
+      },
+      () => new Headers(withClientAttribution({}).headers),
+    );
+    expect(headers.get("x-user-id")).toBe("zaedinzeng");
+  });
+
+  it("omits x-user-id when the request has no Langfuse user", () => {
+    const headers = new Headers(withClientAttribution({}).headers);
+    expect(headers.get("x-user-id")).toBeNull();
   });
 });

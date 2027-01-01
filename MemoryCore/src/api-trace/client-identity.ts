@@ -31,6 +31,18 @@ export interface ClientIdentity {
 }
 
 /** 从入站 HTTP 头提取客户端归因；两个头都缺失/不合法时返回空对象。 */
+const MAX_USER_LEN = 128;
+
+/**
+ * 入站 Langfuse user（`x-user-id`）。和 memory isolation 的 `user_id` 不是同一个值：
+ * isolation user 留在请求体里，这个头只给 Langfuse Users 归因。
+ * 形状约束与 proxy 的 `inbound_user_id` 一致；非法或缺失返回 undefined。
+ */
+export function extractLangfuseUserId(headers: IncomingHttpHeaders): string | undefined {
+  const raw = headers["x-user-id"];
+  return sanitize(Array.isArray(raw) ? raw[0] : raw, MAX_USER_LEN);
+}
+
 /** 入站 W3C traceparent（透传给 proxy 的出站调用用）；非法/缺失返回 undefined。 */
 export function extractTraceparent(headers: IncomingHttpHeaders): string | undefined {
   const raw = headers["traceparent"];

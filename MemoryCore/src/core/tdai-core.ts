@@ -746,7 +746,10 @@ export class TdaiCore {
         })
       : undefined;
     const l2l3LlmRunner = useStandaloneRunner
-      ? trackingFactory.createRunner({ enableTools: true })
+      ? trackingFactory.createRunner({
+          enableTools: true,
+          modelRef: this.cfg.persona.model,
+        })
       : undefined;
 
     // L1 runner
@@ -1034,11 +1037,20 @@ export class TdaiCore {
     // Per-call SkillExtractor passes its own `tools` dict + enableTools=true,
     // which the runner honors over its own setting (see standalone/llm-runner.ts).
     const runtimeLlm = this.resolveRuntimeLlm();
+    // skill.extraction.model overrides the base llm for this stage. The
+    // service-mode factory in gateway/server.ts already does this; the
+    // standalone singleton used to ignore it and silently call llm.model.
+    const skillModelRef = this.getResolvedSkillConfig()?.extraction.model;
+    const skillModel = skillModelRef
+      ? (skillModelRef.includes("/")
+          ? skillModelRef.slice(skillModelRef.indexOf("/") + 1)
+          : skillModelRef)
+      : runtimeLlm.model;
     const runner = new StandaloneLLMRunner({
       config: {
         baseUrl: runtimeLlm.baseUrl,
         apiKey: runtimeLlm.apiKey,
-        model: runtimeLlm.model,
+        model: skillModel,
         maxTokens: runtimeLlm.maxTokens,
         timeoutMs: runtimeLlm.timeoutMs,
         stream: runtimeLlm.stream,
@@ -1179,7 +1191,10 @@ export class TdaiCore {
     // 用 MetricTrackingRunnerFactory 装饰器包装（非侵入式 credit 上报）
     const trackingFactory = new MetricTrackingRunnerFactory(runnerFactory, () => this.instanceId);
     const llmRunner = useStandaloneRunner
-      ? trackingFactory.createRunner({ enableTools: true })
+      ? trackingFactory.createRunner({
+          enableTools: true,
+          modelRef: this.cfg.persona.model,
+        })
       : undefined;
 
     const runner = createL2Runner({
@@ -1237,7 +1252,10 @@ export class TdaiCore {
     // 用 MetricTrackingRunnerFactory 装饰器包装（非侵入式 credit 上报）
     const trackingFactory = new MetricTrackingRunnerFactory(runnerFactory, () => this.instanceId);
     const llmRunner = useStandaloneRunner
-      ? trackingFactory.createRunner({ enableTools: true })
+      ? trackingFactory.createRunner({
+          enableTools: true,
+          modelRef: this.cfg.persona.model,
+        })
       : undefined;
 
     const runner = createL3Runner({

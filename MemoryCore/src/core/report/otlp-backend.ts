@@ -512,6 +512,14 @@ export class OtlpTraceMiddleware implements ITraceMiddleware {
     // 在 Langfuse 里归因到会话。
     const sessionId = (req.headers["x-session-id"] ?? "") as string;
     if (sessionId) span.setAttribute("langfuse.session.id", sessionId);
+    // Langfuse Users 按 observation.userId 分组。isolation user 在请求体里，
+    // 不能盖到 langfuse.user.id 上；客户端带来的 x-user-id 才是归因用户。
+    const langfuseUserId = Array.isArray(req.headers["x-user-id"])
+      ? req.headers["x-user-id"][0]
+      : req.headers["x-user-id"];
+    if (typeof langfuseUserId === "string" && langfuseUserId.trim()) {
+      span.setAttribute("langfuse.user.id", langfuseUserId.trim());
+    }
 
     const spanContext = _runtime.trace.setSpan(parentContext, span);
     const traceId = span.spanContext().traceId;

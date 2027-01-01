@@ -55,4 +55,20 @@ describe("OtlpTraceMiddleware session attribution", () => {
     expect(span).toBeDefined();
     expect(span!.attributes["langfuse.session.id"]).toBeUndefined();
   });
+
+  it("stamps langfuse.user.id from the x-user-id header", async () => {
+    const middleware = new OtlpTraceMiddleware();
+    await middleware.wrapWithTrace(fakeReq({ "x-user-id": "zaedinzeng" }), fakeRes(), async () => {});
+    const span = exporter.getFinishedSpans().at(-1);
+    expect(span).toBeDefined();
+    expect(span!.attributes["langfuse.user.id"]).toBe("zaedinzeng");
+  });
+
+  it("omits langfuse.user.id when the header is absent", async () => {
+    const middleware = new OtlpTraceMiddleware();
+    await middleware.wrapWithTrace(fakeReq({}), fakeRes(), async () => {});
+    const span = exporter.getFinishedSpans().at(-1);
+    expect(span).toBeDefined();
+    expect(span!.attributes["langfuse.user.id"]).toBeUndefined();
+  });
 });

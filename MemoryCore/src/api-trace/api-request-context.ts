@@ -9,6 +9,11 @@ export interface ApiRequestContext {
   module: string;
   instanceId?: string;
   userId?: string;
+  /**
+   * 入站 `x-user-id`（Langfuse user）。和 isolation `userId` 分开：后者是
+   * memory 租户，前者才是 Langfuse Users 页的分组键。出站 proxy 调用原样转发。
+   */
+  langfuseUserId?: string;
   internal?: boolean;
   /**
    * 客户端归因（`X-Client-Name` / `X-Client-Id` 头，与 responses-vllm-proxy

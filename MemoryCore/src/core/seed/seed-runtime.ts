@@ -95,7 +95,10 @@ async function createSeedPipeline(opts: SeedRuntimeOptions): Promise<{ pipeline:
       enableTools: false,
       modelRef: cfg.extraction.model,
     });
-    l2l3LlmRunner = runnerFactory.createRunner({ enableTools: true });
+    l2l3LlmRunner = runnerFactory.createRunner({
+      enableTools: true,
+      modelRef: cfg.persona.model,
+    });
     logger.info(`${TAG} Seed using standalone LLM: model=${cfg.llm.model}`);
   }
 

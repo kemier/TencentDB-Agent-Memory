@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { LangfuseFilteringProcessor } from "./langfuse-span-processor.js";
+import { runWithApiRequestContext } from "../../api-trace/api-request-context.js";
+import {
+  LangfuseFilteringProcessor,
+  mapAiTelemetryToLangfuseAttrs,
+  stampRequestUser,
+} from "./langfuse-span-processor.js";
 
 /**
  * 计费正主是网关(vllm-proxy):它的 span 对每笔上游调用都带服务端真实 usage。
@@ -53,6 +58,36 @@ describe("LangfuseFilteringProcessor usage stripping", () => {
     // 非计费属性保留:时序拓扑与模型名不受影响。
     expect(attrs["gen_ai.request.model"]).toBe("qwen3.8-4b-distill-nothink-ctx32k");
     expect(attrs["ai.model.id"]).toBe("qwen3.8-4b-distill-nothink-ctx32k");
+    expect(attrs["langfuse.observation.model.name"]).toBe("qwen3.8-4b-distill-nothink-ctx32k");
+  });
+
+  it("pins Langfuse model name to the requested alias when the backend name differs", () => {
+    const exported: Array<{ name?: string; attributes?: Record<string, unknown> }> = [];
+    const processor = new LangfuseFilteringProcessor({
+      export: (spans: unknown[]) => {
+        exported.push(...(spans as typeof exported));
+      },
+    });
+
+    processor.onEnd(makeSpan({
+      "gen_ai.request.model": "qwen38-4b-nothink",
+      "gen_ai.response.model": "qwen3.8-4b-distill-nothink-ctx32k",
+      "ai.model.id": "qwen38-4b-nothink",
+    }));
+
+    expect(exported).toHaveLength(1);
+    const attrs = exported[0].attributes ?? {};
+    expect(attrs["langfuse.observation.model.name"]).toBe("qwen38-4b-nothink");
+    expect(attrs["gen_ai.request.model"]).toBe("qwen38-4b-nothink");
+    expect(attrs["gen_ai.response.model"]).toBe("qwen3.8-4b-distill-nothink-ctx32k");
+  });
+
+  it("does not override an explicit Langfuse model name", () => {
+    const mapped = mapAiTelemetryToLangfuseAttrs({
+      "gen_ai.request.model": "qwen38-4b-nothink",
+      "langfuse.observation.model.name": "already-set",
+    });
+    expect(mapped["langfuse.observation.model.name"]).toBe("already-set");
   });
 
   it("still filters non-LLM spans and never mutates the input span", () => {
@@ -123,5 +158,41 @@ describe("LangfuseFilteringProcessor usage stripping", () => {
     processor.onEnd({ name: "core.store.index", attributes: {} });
     processor.onEnd({ name: "gateway.internal", attributes: {} });
     expect(exported).toHaveLength(4);
+  });
+
+  it("forwards the skill.extract root span that lists extracted skills", () => {
+    const exported: Array<{ name?: string; attributes?: Record<string, unknown> }> = [];
+    const processor = new LangfuseFilteringProcessor({
+      export: (spans: unknown[]) => exported.push(...(spans as typeof exported)),
+    });
+
+    processor.onEnd({
+      name: "skill.extract",
+      attributes: {
+        "langfuse.observation.output": JSON.stringify({ skills: [{ name: "demo-skill" }] }),
+      },
+    });
+    processor.onEnd({ name: "core.store.index", attributes: {} });
+
+    expect(exported.map((span) => span.name)).toEqual(["skill.extract"]);
+    expect(exported[0].attributes?.["langfuse.observation.output"]).toContain("demo-skill");
+  });
+});
+
+describe("stampRequestUser", () => {
+  it("copies the inbound Langfuse user onto spans that have none", () => {
+    const stamped = runWithApiRequestContext(
+      { requestId: "r1", route: "/v3/atomic/search", module: "memory", langfuseUserId: "zaedinzeng" },
+      () => stampRequestUser({ "gen_ai.request.model": "qwen" }),
+    );
+    expect(stamped["langfuse.user.id"]).toBe("zaedinzeng");
+  });
+
+  it("does not overwrite a span that already has a user", () => {
+    const stamped = runWithApiRequestContext(
+      { requestId: "r1", route: "/v3/atomic/search", module: "memory", langfuseUserId: "zaedinzeng" },
+      () => stampRequestUser({ "langfuse.user.id": "moving-household" }),
+    );
+    expect(stamped["langfuse.user.id"]).toBe("moving-household");
   });
 });

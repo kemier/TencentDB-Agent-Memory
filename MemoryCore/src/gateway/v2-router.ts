@@ -18,6 +18,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type http from "node:http";
 import {
   extractClientIdentity,
+  extractLangfuseUserId,
   extractTraceparent,
   getApiTraceConfig,
   logApiTrace,
@@ -656,6 +657,7 @@ export async function handleV2Route(
         route: pathname,
         module: getApiTraceConfig().policy.module,
         ...clientIdentity,
+        langfuseUserId: extractLangfuseUserId(req.headers),
         traceparent: extractTraceparent(req.headers),
       },
       async () =>

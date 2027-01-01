@@ -44,6 +44,12 @@ export function withClientAttribution(init: RequestInit | undefined): RequestIni
   if (traceparent) {
     headers.set('traceparent', traceparent);
   }
+  // Proxy 只在入站带了 x-user-id 时盖 langfuse.user.id。MemoryCore 自己的
+  // span 不计费，漏转发会让这次模型调用的费用落到 Unknown user。
+  const langfuseUserId = getApiRequestContext()?.langfuseUserId;
+  if (langfuseUserId) {
+    headers.set('x-user-id', langfuseUserId);
+  }
   return { ...init, headers };
 }
 

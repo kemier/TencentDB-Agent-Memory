@@ -18,6 +18,7 @@ export {
 } from "./api-request-context.js";
 export {
   extractClientIdentity,
+  extractLangfuseUserId,
   extractTraceparent,
   type ClientIdentity,
 } from "./client-identity.js";

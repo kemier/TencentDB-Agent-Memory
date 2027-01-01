@@ -1131,16 +1131,27 @@ export class PipelineWorker {
     //   even when the traceparent was captured. Each task joins only ITS
     //   OWN triggering trace; the loop itself stays detached.
     const traceparent = this.resolveTaskTraceparent(task);
-    if (!traceparent) return this.runTaskSwitch(task, signal);
+    const langfuseUserId = this.resolveTaskLangfuseUserId(task);
+    if (!traceparent && !langfuseUserId) return this.runTaskSwitch(task, signal);
     return runWithApiRequestContext(
       {
         requestId: task.id,
         route: `pipeline:${task.type}`,
         module: getApiTraceConfig().policy.module,
-        traceparent,
+        ...(traceparent ? { traceparent } : {}),
+        ...(langfuseUserId ? { langfuseUserId } : {}),
       },
-      () => runInTraceparentContext(traceparent, () => this.runTaskSwitch(task, signal)),
+      () =>
+        traceparent
+          ? runInTraceparentContext(traceparent, () => this.runTaskSwitch(task, signal))
+          : this.runTaskSwitch(task, signal),
     );
+  }
+
+  private resolveTaskLangfuseUserId(task: TaskPayload): string | undefined {
+    const direct = (task.data as Record<string, unknown> | undefined)?._apiLangfuseUserId;
+    if (typeof direct === "string" && direct.trim()) return direct.trim();
+    return undefined;
   }
 
   private resolveTaskTraceparent(task: TaskPayload): string | undefined {

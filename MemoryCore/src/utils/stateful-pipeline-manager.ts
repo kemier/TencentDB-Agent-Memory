@@ -375,8 +375,13 @@ export class StatefulPipelineManager {
    * 内时返回空对象。
    */
   private traceparentData(): Record<string, string> {
-    const traceparent = getApiRequestContext()?.traceparent;
-    return traceparent ? { _apiTraceparent: traceparent } : {};
+    const ctx = getApiRequestContext();
+    const out: Record<string, string> = {};
+    if (ctx?.traceparent) out._apiTraceparent = ctx.traceparent;
+    // 异步抽取在请求结束后才打 proxy。把入站 Langfuse user 一并记下，
+    // worker 才能把 x-user-id 继续带出去。
+    if (ctx?.langfuseUserId) out._apiLangfuseUserId = ctx.langfuseUserId;
+    return out;
   }
 
   async enqueueL1Drain(sessionKey: string, instanceId?: string, teamId?: string, agentId?: string): Promise<void> {
